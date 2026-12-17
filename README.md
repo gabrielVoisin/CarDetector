@@ -18,6 +18,37 @@ qui attend ce dépôt cloné à côté du sien.
 
 Seuls les capteurs configurés sur le serveur (avec une adresse de câblage) sont envoyés à l’agent.
 
+## Barrière motorisée et capteur ultrason (Raspberry Pi 5)
+
+`agent/barrier.py` pilote une barrière à moteur DC par un pont en H **BTS7960 / IBT-2** avec deux fins de
+course, et un capteur ultrason **HC-SR04** qui sert de boucle de détection d’entrée. Câblage (numéros BCM,
+logique 3,3 V) :
+
+| Signal | Broche | GPIO | Sens | Relié à |
+|---|---|---|---|---|
+| US_TRIG | 16 | 23 | sortie | HC-SR04 Trig |
+| US_ECHO | 18 | 24 | entrée | HC-SR04 Echo, **par un pont diviseur 1 kΩ / 2 kΩ** (Echo est en 5 V) |
+| MOTOR_RPWM | 12 | 18 | sortie | BTS7960 RPWM (PWM0, avant) |
+| MOTOR_LPWM | 35 | 19 | sortie | BTS7960 LPWM (PWM1, arrière) |
+| MOTOR_EN | 22 | 25 | sortie | BTS7960 R_EN + L_EN (HAUT = driver actif) |
+| BORDER_DOWN | 36 | 16 | entrée | fin de course bas vers GND (pull-up, actif BAS) |
+| BORDER_UP | 37 | 26 | entrée | fin de course haut vers GND (pull-up, actif BAS) |
+
+Alimentations : broche 1 (3V3) → VCC du BTS7960, broche 2 (5V) → VCC du HC-SR04, masses broches 6 (HC-SR04 et
+bas du pont diviseur), 14 (BTS7960) et 39 (fins de course). Le moteur (B+/B-, 6–27 V) a sa propre
+alimentation, R_IS / L_IS ne sont pas reliés, et la masse du Pi et du BTS7960 doit être commune.
+
+Sections `ultrasonic_sensors:` et `motor_barriers:` de `config.prototype.yaml`. Une ouverture monte jusqu’à
+BORDER_UP, attend `pulse_s` de la voie, attend que l’ultrason ne voie plus de véhicule, puis descend jusqu’à
+BORDER_DOWN ; un véhicule détecté pendant la descente fait remonter la barrière. Si une fin de course n’est pas
+atteinte en `travel_timeout_s`, le moteur s’arrête. Test sur banc, sans serveur :
+
+```bash
+python -m agent.barrier -c /etc/parking-agent/config.yaml switches   # état des fins de course
+python -m agent.barrier -c /etc/parking-agent/config.yaml distance   # distances mesurées
+python -m agent.barrier -c /etc/parking-agent/config.yaml cycle      # ouverture, 3 s, fermeture
+```
+
 ## Capteur de présence caméra (`plate_sensor/`)
 
 `plate_sensor/reader.py` fait de la caméra du Raspberry Pi le capteur de présence **CP-001** de l’armoire

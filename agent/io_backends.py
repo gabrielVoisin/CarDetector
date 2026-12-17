@@ -108,6 +108,12 @@ class Mcp23017IO(IOBackend):
 
 
 def make(cfg) -> IOBackend:
+    from agent.barrier import wrap
+
+    return wrap(_make_base(cfg), cfg)
+
+
+def _make_base(cfg) -> IOBackend:
     if cfg.io_backend == "network":
         from agent.detectors import NetworkIO
 

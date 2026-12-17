@@ -13,6 +13,8 @@ from pathlib import Path
 
 import yaml
 
+from agent.barrier import MotorBarrierSettings, UltrasonicSettings
+
 
 @dataclass
 class Lane:
@@ -61,6 +63,8 @@ class Config:
     lanes: list[Lane] = field(default_factory=list)
     ble: BleSettings = field(default_factory=BleSettings)
     detectors: DetectorSettings = field(default_factory=DetectorSettings)
+    motor_barriers: list[MotorBarrierSettings] = field(default_factory=list)    # BTS7960 barrier + limit switches
+    ultrasonic_sensors: list[UltrasonicSettings] = field(default_factory=list)  # HC-SR04 used as loop detector
 
 
 def load(path: str | os.PathLike | None = None) -> Config:
@@ -72,6 +76,8 @@ def load(path: str | os.PathLike | None = None) -> Config:
     lanes = [Lane(**lane) for lane in raw.pop("lanes", []) or []]
     raw["ble"] = BleSettings(**(raw.get("ble") or {}))
     raw["detectors"] = DetectorSettings(**(raw.get("detectors") or {}))
+    raw["motor_barriers"] = [MotorBarrierSettings(**b) for b in raw.get("motor_barriers") or []]
+    raw["ultrasonic_sensors"] = [UltrasonicSettings(**u) for u in raw.get("ultrasonic_sensors") or []]
     raw["gpio_pins"] = {int(k): int(v) for k, v in (raw.get("gpio_pins") or {}).items()}
     if "data_dir" in raw:
         raw["data_dir"] = Path(raw["data_dir"])

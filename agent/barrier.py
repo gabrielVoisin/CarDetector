@@ -47,23 +47,94 @@ class UltrasonicSettings:
     echo: int = 24                   # BCM pin <- HC-SR04 Echo (through the voltage divider)
     max_distance_m: float = 4.0
     presence_below_m: float = 1.5    # something closer than this = vehicle present
+    interval_s: float = 0.1          # one measurement every interval_s
+    stale_s: float = 1.0             # no valid echo for this long = sensor unreadable (None)
+
+
+SPEED_OF_SOUND = 343.26  # m/s
+
+
+class HcSr04:
+    """One HC-SR04 measurement at a time, timed from the echo edges. Never blocks: no echo -> None.
+
+    gpiozero's DistanceSensor waits forever for its first echo and keeps its last value when the echo
+    stops, which would hide a dead sensor; this one reports it.
+    """
+
+    def __init__(self, trigger: int, echo: int):
+        from gpiozero import DigitalInputDevice, DigitalOutputDevice  # imported only on a real Pi
+
+        self.trig = DigitalOutputDevice(trigger)
+        self.echo = DigitalInputDevice(echo, pull_up=False)
+        self.factory = self.echo.pin_factory
+        self._rise = None
+        self._width = None
+        self._done = threading.Event()
+        self.echo.pin.edges = "both"
+        self.echo.pin.when_changed = self._edge  # same hook as gpiozero's DistanceSensor
+
+    def _edge(self, ticks, state) -> None:
+        if state:
+            self._rise = ticks
+        elif self._rise is not None:
+            self._width = self.factory.ticks_diff(ticks, self._rise)
+            self._rise = None
+            self._done.set()
+
+    def measure(self, timeout_s: float = 0.06) -> float | None:
+        """Distance in metres, or None when no echo came back."""
+        self._done.clear()
+        self._rise = self._width = None
+        self.trig.on()
+        time.sleep(0.00001)  # 10 µs trigger pulse
+        self.trig.off()
+        if not self._done.wait(timeout_s) or self._width is None:
+            return None
+        return self._width * SPEED_OF_SOUND / 2
 
 
 class UltrasonicSensor:
-    def __init__(self, s: UltrasonicSettings, factory: Callable | None = None):
-        if factory is None:
-            from gpiozero import DistanceSensor as factory  # imported only on a real Pi
+    """Measures in the background; read() answers from the latest valid echo, or None if it is too old."""
+
+    def __init__(self, s: UltrasonicSettings, measure: Callable[[], float | None] | None = None, start: bool = True):
+        if measure is None:
+            measure = HcSr04(s.trigger, s.echo).measure
         self.settings = s
-        self.dev = factory(echo=s.echo, trigger=s.trigger, max_distance=s.max_distance_m)
+        self._measure = measure
+        self.distance: float | None = None
+        self._at = 0.0
+        self._lost_logged = False
+        self._stop = threading.Event()
+        if start:
+            threading.Thread(target=self._run, name=f"ultrasonic-{s.channel}", daemon=True).start()
+
+    def sample(self) -> None:
+        try:
+            d = self._measure()
+        except Exception:  # noqa: BLE001 - a dead sensor must read as unreadable, not kill the thread
+            log.exception("ultrasonic %s: measurement failed", self.settings.channel)
+            d = None
+        if d is not None:
+            self.distance, self._at = min(d, self.settings.max_distance_m), time.monotonic()
+            if self._lost_logged:
+                log.info("ultrasonic %s: echo back", self.settings.channel)
+                self._lost_logged = False
+        elif not self._lost_logged and time.monotonic() - self._at > self.settings.stale_s:
+            log.warning("ultrasonic %s: no echo (wiring, power or Echo divider?)", self.settings.channel)
+            self._lost_logged = True
+
+    def _run(self) -> None:
+        while not self._stop.wait(self.settings.interval_s):
+            self.sample()
+
+    def stop(self) -> None:
+        self._stop.set()
 
     def read(self) -> bool | None:
-        try:
-            distance = self.dev.distance  # metres, capped at max_distance
-        except Exception:  # noqa: BLE001 - a dead sensor must read as unreadable, not crash the loop
+        """True = vehicle, False = clear, None = no valid echo for stale_s (sensor unreadable)."""
+        if self.distance is None or time.monotonic() - self._at > self.settings.stale_s:
             return None
-        if distance is None:
-            return None
-        return distance < self.settings.presence_below_m
+        return self.distance < self.settings.presence_below_m
 
 
 class MotorBarrier:
@@ -83,6 +154,7 @@ class MotorBarrier:
         self.motor = motor_cls(forward=s.rpwm, backward=s.lpwm, pwm=True)
         self.up = button_cls(s.limit_up, pull_up=True, bounce_time=s.bounce_s)
         self.down = button_cls(s.limit_down, pull_up=True, bounce_time=s.bounce_s)
+        self._blind_logged = False
         self.fault: str | None = None        # "open_timeout" | "close_timeout" | None
         self._lock = threading.Lock()
         self._hold_until = 0.0
@@ -112,7 +184,14 @@ class MotorBarrier:
             self.motor.stop()
 
     def _vehicle(self) -> bool:
-        return bool(self.safety and self.safety())
+        """Fail safe: an unreadable safety sensor counts as a vehicle, so the barrier stays open."""
+        if self.safety is None:
+            return False
+        present = self.safety()
+        if present is None and not self._blind_logged:
+            log.warning("barrier %s: safety sensor unreadable, staying open", self.s.channel)
+        self._blind_logged = present is None
+        return present is not False
 
     # ---- cycle ----------------------------------------------------------------------------
     def _cycle(self) -> None:
@@ -200,7 +279,8 @@ def bench_test() -> None:
     if args.action == "distance":
         for _ in range(20):
             for ch, sensor in io.sensors.items():
-                print(f"channel {ch}: {sensor.dev.distance:.2f} m  vehicle={sensor.read()}")
+                d = sensor.distance
+                print(f"channel {ch}: {'no echo' if d is None else f'{d:.2f} m'}  vehicle={sensor.read()}")
             time.sleep(0.5)
     elif args.action == "switches":
         for _ in range(40):

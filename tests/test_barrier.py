@@ -109,18 +109,37 @@ class BarrierTest(unittest.TestCase):
 
 
 class UltrasonicTest(unittest.TestCase):
+    def sensor(self, values, **kw):
+        it = iter(values)
+        return UltrasonicSensor(UltrasonicSettings(channel=901, **kw), measure=lambda: next(it), start=False)
+
     def test_presence_threshold(self):
-        class Dev:
-            distance = 0.8
-
-            def __init__(self, echo, trigger, max_distance):
-                Dev.args = (echo, trigger, max_distance)
-
-        sensor = UltrasonicSensor(UltrasonicSettings(channel=901), factory=Dev)
-        self.assertEqual(Dev.args, (24, 23, 4.0))
+        sensor = self.sensor([0.8, 3.0])
+        self.assertIsNone(sensor.read())      # nothing measured yet: unreadable, never blocks
+        sensor.sample()
         self.assertTrue(sensor.read())
-        Dev.distance = 3.0
+        sensor.sample()
         self.assertFalse(sensor.read())
+
+    def test_lost_echo_reads_unreadable(self):
+        sensor = self.sensor([0.8, None], stale_s=0.05)
+        sensor.sample()
+        sensor.sample()                       # echo lost: last value still fresh
+        self.assertTrue(sensor.read())
+        time.sleep(0.06)
+        self.assertIsNone(sensor.read())      # stale: no longer trusted
+
+    def test_barrier_stays_open_while_sensor_unreadable(self):
+        rig = FakeRig()
+        reading = {"v": None}
+        b = barrier(rig, safety=lambda: reading["v"])
+        b.pulse(0.0)
+        time.sleep(0.05)
+        self.assertEqual(rig.log, ["up"])     # never started closing
+        reading["v"] = False
+        wait(b)
+        self.assertEqual(rig.log, ["up", "down"])
+        self.assertEqual(rig.pos, 0)
 
     def test_routing(self):
         class Base:

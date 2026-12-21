@@ -319,10 +319,11 @@ class Agent:
     def start_detectors(self) -> None:
         from agent.detectors import DetectorServer, NetworkIO
 
-        if not isinstance(self.io, NetworkIO):
+        net = getattr(self.io, "base", self.io)  # under MotorizedIO when a motor barrier is wired
+        if not isinstance(net, NetworkIO):
             return
         d = self.cfg.detectors
-        self.detector_server = DetectorServer(self.io, d.listen, d.token, lambda: self.state.devices, channel_of)
+        self.detector_server = DetectorServer(net, d.listen, d.token, lambda: self.state.devices, channel_of)
         self.detector_server.start()
 
     # ---- upload ---------------------------------------------------------------------------

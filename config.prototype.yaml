@@ -14,3 +14,37 @@ detectors:
 ble:
   enabled: true
   adapter: hci0
+
+# ---- Raspberry Pi 5 I/O (40-pin header, 3.3 V logic, gpiozero BCM numbers) --------------------
+#  Signal       Pin  GPIO  Dir  Connected to
+#  US_TRIG      16   23    OUT  HC-SR04 Trig
+#  US_ECHO      18   24    IN   HC-SR04 Echo  THROUGH a 1 kΩ / 2 kΩ divider (Echo is 5 V!)
+#  MOTOR_RPWM   12   18    OUT  BTS7960 RPWM  (PWM0, forward)
+#  MOTOR_LPWM   35   19    OUT  BTS7960 LPWM  (PWM1, backward)
+#  MOTOR_EN     22   25    OUT  BTS7960 R_EN + L_EN (HIGH = driver enabled)
+#  BORDER_DOWN  36   16    IN   lower limit switch to GND (pull-up, active LOW)
+#  BORDER_UP    37   26    IN   upper limit switch to GND (pull-up, active LOW)
+#  Power: pin 1 3V3 -> BTS7960 VCC, pin 2 5V -> HC-SR04 VCC, pin 6 GND HC-SR04 (+ divider),
+#         pin 14 GND BTS7960, pin 39 GND limit switches. Motor B+/B- 6-27 V DC from its own supply,
+#         R_IS / L_IS not connected; the Pi and the BTS7960 must share the ground.
+# Bench test without the server: python -m agent.barrier -c /etc/parking-agent/config.yaml switches|cycle
+# Ultrasonic sensor left out for now (no echo on the prototype). To add it back, uncomment it, the
+# safety_channel line and the lane below: it detects the vehicle at the entry and stops the barrier
+# closing on a vehicle. Without it the barrier closes after its hold time whatever is under it.
+# ultrasonic_sensors:
+#   - {channel: 901, trigger: 23, echo: 24, max_distance_m: 4, presence_below_m: 1.5}
+motor_barriers:
+  - channel: 911
+    rpwm: 18
+    lpwm: 19
+    enable: 25
+    limit_up: 26              # BORDER_UP
+    limit_down: 16            # BORDER_DOWN
+    open_forward: true        # set false if the barrier goes down when it should go up
+    speed: 0.6
+    travel_timeout_s: 8       # motor stopped if the limit switch is not reached in time
+    # safety_channel: 901     # never close while the ultrasonic sensor sees a vehicle
+# lanes:
+#   # The ultrasonic sensor acts as the entry loop. The server opens only for a known subscriber
+#   # plate, so set anpr_url (plate recognition) for real entries; the bench test works without it.
+#   - {direction: in, camera: CAM-01, loop_channel: 901, barrier_channel: 911, pulse_s: 5}

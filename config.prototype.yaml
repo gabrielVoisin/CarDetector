@@ -27,9 +27,12 @@ ble:
 #  Power: pin 1 3V3 -> BTS7960 VCC, pin 2 5V -> HC-SR04 VCC, pin 6 GND HC-SR04 (+ divider),
 #         pin 14 GND BTS7960, pin 39 GND limit switches. Motor B+/B- 6-27 V DC from its own supply,
 #         R_IS / L_IS not connected; the Pi and the BTS7960 must share the ground.
-# Bench test without the server: python -m agent.barrier -c /etc/parking-agent/config.yaml switches|distance|cycle
-ultrasonic_sensors:
-  - {channel: 901, trigger: 23, echo: 24, max_distance_m: 4, presence_below_m: 1.5}
+# Bench test without the server: python -m agent.barrier -c /etc/parking-agent/config.yaml switches|cycle
+# Ultrasonic sensor left out for now (no echo on the prototype). To add it back, uncomment it, the
+# safety_channel line and the lane below: it detects the vehicle at the entry and stops the barrier
+# closing on a vehicle. Without it the barrier closes after its hold time whatever is under it.
+# ultrasonic_sensors:
+#   - {channel: 901, trigger: 23, echo: 24, max_distance_m: 4, presence_below_m: 1.5}
 motor_barriers:
   - channel: 911
     rpwm: 18
@@ -40,8 +43,8 @@ motor_barriers:
     open_forward: true        # set false if the barrier goes down when it should go up
     speed: 0.6
     travel_timeout_s: 8       # motor stopped if the limit switch is not reached in time
-    safety_channel: 901       # never close while the ultrasonic sensor sees a vehicle
-lanes:
-  # The ultrasonic sensor acts as the entry loop. The server opens only for a known subscriber
-  # plate, so set anpr_url (plate recognition) for real entries; the bench test works without it.
-  - {direction: in, camera: CAM-01, loop_channel: 901, barrier_channel: 911, pulse_s: 5}
+    # safety_channel: 901     # never close while the ultrasonic sensor sees a vehicle
+# lanes:
+#   # The ultrasonic sensor acts as the entry loop. The server opens only for a known subscriber
+#   # plate, so set anpr_url (plate recognition) for real entries; the bench test works without it.
+#   - {direction: in, camera: CAM-01, loop_channel: 901, barrier_channel: 911, pulse_s: 5}
